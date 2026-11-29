@@ -15,6 +15,8 @@ from pydantic import ValidationError
 
 from clouddesk.requests.models import ITRequest
 
+MAX_REQUEST_BLOB_SIZE = 64 * 1024
+
 
 class RequestStorageError(Exception):
     """The request could not be read or saved."""
@@ -48,7 +50,10 @@ def save_request(request: ITRequest) -> None:
 def load_request(request_id: UUID) -> ITRequest | None:
     try:
         with _request_blob(request_id) as blob:
-            content = blob.download_blob().readall()
+            content = blob.download_blob(
+                offset=0,
+                length=MAX_REQUEST_BLOB_SIZE + 1,
+            ).readall()
     except AzureError as exc:
         if (
             isinstance(exc, ResourceNotFoundError)
@@ -56,6 +61,9 @@ def load_request(request_id: UUID) -> ITRequest | None:
         ):
             return None
         raise RequestStorageError("Impossible de lire la demande.") from None
+
+    if len(content) > MAX_REQUEST_BLOB_SIZE:
+        raise RequestStorageError("Les données de la demande sont invalides.")
 
     try:
         request = ITRequest.model_validate_json(content)
