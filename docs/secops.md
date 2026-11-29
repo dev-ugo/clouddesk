@@ -85,7 +85,7 @@ uv run --project .github/security --locked checkov \
   --compact --skip-download
 ```
 
-The scans do not cover Git history, ignored local files, or secrets stored in Azure. A confirmed secret must be revoked or rotated: removing it from the file is not enough. A suspected false positive must be reviewed before adding an exclusion. Passing scans do not replace a review of application access controls, including authentication for document routes.
+The scans do not cover Git history, ignored local files, or secrets stored in Azure. A confirmed secret must be revoked or rotated: removing it from the file is not enough. A suspected false positive must be reviewed before adding an exclusion. Passing scans do not replace a review of application access controls, such as replacing the shared API key with per-user authorization and adding rate limits.
 
 ## Official references
 

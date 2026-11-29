@@ -8,7 +8,7 @@
 - `clouddesk/requests/models.py` defines the input validation and returned record.
 - `clouddesk/requests/router.py` generates server fields for new requests and exposes both routes.
 - `clouddesk/requests/storage.py` handles Azure configuration and persistence.
-- `clouddesk/security.py` checks the bearer API key.
+- `clouddesk/security.py` checks the bearer API key, enforces request body size limits, and adds defensive HTTP security headers.
 
 The API returns `404` when the requested blob is missing and a generic `503` for other storage failures.
 
@@ -44,7 +44,7 @@ uv run uvicorn main:app --reload
 
 Local storage access uses `DefaultAzureCredential` and the signed-in developer's permissions. In App Service, configure these settings and grant the application's managed identity container access. Generate and retain a separate API key for that environment in a secret manager; do not commit it. Use HTTPS for remote API calls. This key is an application secret, distinct from Azure Storage credentials and the GitHub deployment identity.
 
-The API key is a limited access control for this development feature. It does not identify individual users or protect the existing document routes. The comparison follows FastAPI's [constant-time secret comparison guidance](https://fastapi.tiangolo.com/advanced/security/http-basic-auth/#check-the-username).
+The API key is a limited access control for this development stage. It protects both the IT request routes and the document routes, but does not identify individual users or enforce per-resource access rules. The comparison follows FastAPI's [constant-time secret comparison guidance](https://fastapi.tiangolo.com/advanced/security/http-basic-auth/#check-the-username).
 
 ## API contract
 
@@ -84,6 +84,7 @@ The same record is saved as UTF-8 JSON at `requests/{id}.json` (container/blob).
 | --- | --- |
 | `201` | Storage confirmed the write. |
 | `401` | Missing or invalid bearer key; no storage write. |
+| `413` | Request body exceeds the 64 KiB JSON body limit. |
 | `422` | Invalid JSON or fields; no storage write. |
 | `503` | Missing/invalid API key configuration, missing storage configuration, or Azure failure. |
 
@@ -99,7 +100,7 @@ Use the UUID returned by `POST /requests` to retrieve the same record from `requ
 | `401` | Missing or invalid bearer key. |
 | `404` | No blob exists for this UUID. |
 | `422` | Invalid UUID. |
-| `503` | API key or storage configuration error, Azure failure, or invalid stored record. |
+| `503` | API key or storage configuration error, Azure failure, or invalid/oversized (> 64 KiB) stored record. |
 
 ## Verification
 

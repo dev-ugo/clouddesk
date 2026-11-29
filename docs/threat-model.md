@@ -10,53 +10,55 @@ For CloudDesk, we want to protect documents, IT requests, and the application's 
 
 ### 1. Someone reads another person's document
 
-**Example:** Alice accidentally shares a link to her document. Bob uses that link to download it. In the current code, CloudDesk does not ask him to identify himself.
+**Example:** Alice accidentally shares a link to her document. Bob uses that link to download it.
 
-The document's identifier is hard to guess, but it can be shared or leaked.
+Unauthenticated visitors are now blocked by the shared bearer API key (`CLOUDDESK_API_KEY`). However, if Bob also holds that shared key, he can still download Alice's document with its UUID, because CloudDesk does not yet identify individual users.
 
-**What to do:** ask each person to identify themselves, then check whether they are allowed to read that document.
+**What to do:** move from a shared API key to per-user authentication, then check whether each user is allowed to read that specific document.
 
-**How to check:** Alice can download her document; Bob cannot, even with the link.
+**How to check:** Alice can download her document; Bob cannot, even with the link and his own account.
 
 ### 2. Someone uploads too many files
 
-**Example:** a person uploads thousands of small files. Each file meets the size limit, but together they use storage space and can increase costs.
+**Example:** an authorized caller uploads thousands of small files. Each file meets the size limit, but together they use storage space and can increase costs.
 
-In the current code, uploading documents requires no identification, and there is no limit on the number of uploads or the total amount stored.
+Unauthenticated uploads are now blocked by the shared API key, but there is still no limit on the number of uploads per caller or the total amount stored.
 
-**What to do:** allow only authorized people to upload files, and limit the number of uploads and the storage space used.
+**What to do:** limit the upload rate (rate limiting) and the storage space used.
 
-**How to check:** once a person reaches their limit, they cannot add more files.
+**How to check:** once a caller reaches their limit, further uploads are rejected.
 
 ### 3. An oversized upload slows down the application
 
-**Example:** a person uploads a huge file. CloudDesk rejects it, but receiving it has already used server resources.
+**Example:** someone sends a huge request body to slow down or saturate the App Service instance.
 
-The current **5 MiB** limit — roughly 5 megabytes — is checked after the software handling incoming requests has received the file.
+An ASGI middleware (`RequestSizeLimitMiddleware`) now rejects oversized requests **before** FastAPI buffers them, checking `Content-Length` upfront and aborting chunked streams as soon as the limit is exceeded (**64 KiB** on standard routes, **5 MiB + 64 KiB** multipart overhead on `/documents`).
 
-**What to do:** stop oversized uploads while they are being received, and limit simultaneous uploads.
+**Remaining work:** limit simultaneous uploads and request concurrency in front of or inside the application.
 
-**How to check:** an oversized file is stopped before it has been fully received.
+**How to check:** oversized `Content-Length` and chunked streams are rejected with `413` before full buffering; excessive concurrent uploads are throttled.
 
 ## What already protects the application
 
-- Creating an IT request requires a secret key. **This key does not protect documents.**
-- The code checks request details and rejects empty files or files larger than 5 MiB before saving them.
-- The Azure storage configuration prevents anonymous users from reading files directly.
-- Automated checks look for some security issues before deployment.
+- Both IT request routes (`/requests`) and document routes (`/documents`) require the shared bearer API key (`CLOUDDESK_API_KEY`), verified in constant time and failing closed with `503` if misconfigured.
+- `RequestSizeLimitMiddleware` rejects oversized request bodies before full buffering (both via `Content-Length` and mid-stream on chunked bodies) and rejects malformed or duplicate `Content-Length` headers with `400`.
+- Application handlers reject empty uploads, enforce the 5 MiB limit on document upload/download, and bound stored IT request JSON reads to 64 KiB.
+- `SecurityHeadersMiddleware` adds defensive HTTP headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and strict `Content-Security-Policy` on API routes).
+- The Azure storage configuration prevents anonymous users from reading files directly and disables Shared Key access.
+- Automated CI checks scan dependencies, Python code, secrets, and Terraform storage rules before deployment.
 
-**The key point: storage is private, but CloudDesk can provide a way to access the files. CloudDesk must therefore check visitors' permissions too.**
+**The key point: storage is private and unauthenticated API access is now blocked, but a shared API key does not isolate users from each other or cap usage.**
 
-## Where to start
+## Where to start next
 
-1. Protect document uploads and downloads.
-2. Limit the amount of data and the upload rate.
-3. Check access in Azure and GitHub: who can read the data or change the application?
+1. Add rate limiting, upload quotas, and concurrency limits.
+2. Replace the shared API key with per-user authentication and per-resource authorization.
+3. Add security audit logging and check access in Azure and GitHub: who can read the data or change the application?
 
-Then learn how to replace a leaked secret key, spot unusual activity, and restore a deleted file.
+Then learn how to rotate a leaked secret key without downtime, spot unusual activity, and restore a deleted file.
 
-Code reviewed on November 17, 2026. The actual Azure and GitHub settings have not been checked: additional protection in front of the application could reduce these risks. This document proposes improvements; they have not yet been applied.
+Code reviewed and updated on November 29, 2026. The actual Azure and GitHub settings have not been checked directly from this repository: additional protection in front of the application could further reduce these risks.
 
-For the evidence, see [document handling](../main.py), [document tests](../tests/test_documents.py), and [key verification](../clouddesk/security.py).
+For the evidence, see [document handling and middleware wiring](../main.py), [security controls](../clouddesk/security.py), [document tests](../tests/test_documents.py), and [security tests](../tests/test_security.py).
 
 [Back to README](../README.md)
