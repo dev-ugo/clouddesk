@@ -3,15 +3,33 @@ from uuid import UUID, uuid4
 
 from azure.core.exceptions import AzureError, ResourceNotFoundError
 from azure.identity import DefaultAzureCredential
-from azure.storage.blob import BlobServiceClient
-from fastapi import FastAPI, HTTPException, Response, UploadFile
+from azure.storage.blob import BlobServiceClient, StorageErrorCode
+from fastapi import Depends, FastAPI, HTTPException, Response, UploadFile
 
 from clouddesk.requests.router import router as requests_router
-
-app = FastAPI(title="CloudDesk API", version="0.1.0")
-app.include_router(requests_router)
+from clouddesk.security import (
+    RequestSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    require_api_key,
+)
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
+MAX_JSON_BODY_SIZE = 64 * 1024
+MAX_MULTIPART_OVERHEAD = 64 * 1024
+
+app = FastAPI(title="CloudDesk API", version="0.1.0")
+app.add_middleware(
+    RequestSizeLimitMiddleware,
+    default_max_bytes=MAX_JSON_BODY_SIZE,
+    path_limits={"/documents": MAX_FILE_SIZE + MAX_MULTIPART_OVERHEAD},
+)
+app.add_middleware(SecurityHeadersMiddleware)
+app.include_router(requests_router)
+
+DOCUMENT_AUTH_RESPONSES = {
+    401: {"description": "Missing or invalid API key."},
+    503: {"description": "API key configuration or storage unavailable."},
+}
 
 
 @app.get("/health")
@@ -19,7 +37,12 @@ def health():
     return {"status": "ok", "application": "clouddesk"}
 
 
-@app.post("/documents", status_code=201)
+@app.post(
+    "/documents",
+    status_code=201,
+    dependencies=[Depends(require_api_key)],
+    responses=DOCUMENT_AUTH_RESPONSES,
+)
 def upload_document(file: UploadFile):
     account_url = os.getenv("AZURE_STORAGE_ACCOUNT_URL")
     if not account_url:
@@ -55,7 +78,14 @@ def upload_document(file: UploadFile):
     }
 
 
-@app.get("/documents/{document_id}")
+@app.get(
+    "/documents/{document_id}",
+    dependencies=[Depends(require_api_key)],
+    responses={
+        **DOCUMENT_AUTH_RESPONSES,
+        404: {"description": "Document not found."},
+    },
+)
 def download_document(document_id: UUID):
     account_url = os.getenv("AZURE_STORAGE_ACCOUNT_URL")
     if not account_url:
@@ -74,9 +104,12 @@ def download_document(document_id: UUID):
                 offset=0,
                 length=MAX_FILE_SIZE + 1,
             ).readall()
-    except ResourceNotFoundError:
-        raise HTTPException(404, "Document introuvable.") from None
-    except AzureError:
+    except AzureError as exc:
+        if (
+            isinstance(exc, ResourceNotFoundError)
+            and getattr(exc, "error_code", None) == StorageErrorCode.blob_not_found
+        ):
+            raise HTTPException(404, "Document introuvable.") from None
         raise HTTPException(
             503, "Impossible de télécharger le document."
         ) from None

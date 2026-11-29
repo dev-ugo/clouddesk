@@ -13,6 +13,7 @@ from azure.core.exceptions import (
 )
 from fastapi.testclient import TestClient
 
+from clouddesk.requests.storage import MAX_REQUEST_BLOB_SIZE
 from main import app
 
 PAYLOAD = {
@@ -212,7 +213,9 @@ def test_read_returns_the_created_record(client, storage):
     storage.get_blob_client.assert_called_once_with(
         container="requests", blob=f"{request_id}.json"
     )
-    blob.download_blob.assert_called_once_with()
+    blob.download_blob.assert_called_once_with(
+        offset=0, length=MAX_REQUEST_BLOB_SIZE + 1
+    )
     blob.upload_blob.assert_not_called()
 
 
@@ -283,6 +286,18 @@ def test_read_rejects_a_record_with_a_different_id(client, storage):
     blob = storage.get_blob_client.return_value
     blob.download_blob.return_value.readall.return_value = (
         blob.upload_blob.call_args.args[0]
+    )
+
+    response = client.get(f"/requests/{uuid4()}")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Les données de la demande sont invalides."}
+
+
+def test_read_rejects_oversized_request_blob(client, storage):
+    blob = storage.get_blob_client.return_value
+    blob.download_blob.return_value.readall.return_value = b"x" * (
+        MAX_REQUEST_BLOB_SIZE + 1
     )
 
     response = client.get(f"/requests/{uuid4()}")
