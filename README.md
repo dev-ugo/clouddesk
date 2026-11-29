@@ -10,7 +10,7 @@ Personal project to prepare for the **AZ-900**, then **AZ-104** certifications: 
 
 The application now supports creating and reading IT requests and uploading and downloading documents through Azure Blob Storage. It also provides a health endpoint and interactive OpenAPI documentation. GitHub Actions runs Python, Terraform, and security checks, then deploys to App Service on updates to `main` when all three check jobs succeed. The application storage account is managed with Terraform, whose state is stored in a separate Azure Blob Storage account.
 
-When a caller submits a title, description, and priority, the API generates the request ID, initial `open` status, and UTC timestamps, then saves the record as JSON in a private `requests` container. Callers can retrieve the same record by ID. Both routes require a shared API key. Listing and processing requests are future steps. Documents are currently independent files, without a link to a request.
+When a caller submits a title, description, and priority, the API generates the request ID, initial `open` status, and UTC timestamps, then saves the record as JSON in a private `requests` container. Callers can retrieve the same record by ID. Both the IT request routes and the document routes require the shared bearer API key, and ASGI middlewares enforce request body size limits and defensive HTTP security headers. Listing and processing requests are future steps. Documents are currently independent files, without a link to a request.
 
 The project owner confirmed that request creation through the deployed App Service writes to Azure Blob Storage. The document and request tests use mocked Azure clients. See the request guide for the runtime configuration and verification steps.
 
@@ -69,17 +69,18 @@ The check confirms that the application's route responds. It does not measure av
 
 ### Using document storage locally
 
-The document routes require the existing private `documents` container, an Azure identity with blob data permissions on it, and the storage account URL. For local development with Azure CLI credentials:
+The document routes require the existing private `documents` container, an Azure identity with blob data permissions on it, the storage account URL, and `CLOUDDESK_API_KEY` (at least 32 characters, with no surrounding whitespace). For local development with Azure CLI credentials:
 
 ```bash
 az login
 export AZURE_STORAGE_ACCOUNT_URL="https://stclouddeskdevugo.blob.core.windows.net"
+export CLOUDDESK_API_KEY="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 uv run uvicorn main:app --reload
 ```
 
-The application uses `DefaultAzureCredential`. In App Service, configure the same environment variable and a managed identity with the required blob data permissions. The GitHub deployment identity and the application's runtime identity serve separate purposes; deployment access does not grant document access.
+The application uses `DefaultAzureCredential`. In App Service, configure the same environment variables and a managed identity with the required blob data permissions. The GitHub deployment identity and the application's runtime identity serve separate purposes; deployment access does not grant document access.
 
-Without the storage URL, `/health` and `/docs` remain available, while the document routes return `503`. The [storage guide](docs/storage.md) records the initial portal exercise and the developer's data access; it predates the application's document routes.
+Without the storage URL or a valid API key configuration, `/health` and `/docs` remain available, while the document routes return `503`. The [storage guide](docs/storage.md) records the initial portal exercise and the developer's data access; it predates the application's document routes.
 
 ### Creating and reading IT requests
 
@@ -92,13 +93,15 @@ The [IT request guide](docs/requests.md) explains how to provision the private `
 | `GET` | `/health` | Returns the application health response, without checking storage. |
 | `POST` | `/requests` | Requires a bearer API key; validates and saves an IT request, then returns the complete record with `201`. |
 | `GET` | `/requests/{request_id}` | Requires a bearer API key and returns the stored record with `200`, or `404` if the request is missing. |
-| `POST` | `/documents` | Accepts a multipart `file`, stores it under `uploads/{id}`, and returns `201` with its UUID, original filename, and size in bytes. |
-| `GET` | `/documents/{document_id}` | Downloads a document by UUID as `application/octet-stream`, with the filename `{id}.bin`. |
+| `POST` | `/documents` | Requires a bearer API key; accepts a multipart `file`, stores it under `uploads/{id}`, and returns `201` with its UUID, original filename, and size in bytes. |
+| `GET` | `/documents/{document_id}` | Requires a bearer API key and downloads a document by UUID as `application/octet-stream`, with the filename `{id}.bin`. |
 | `GET` | `/docs` | Opens the interactive API documentation. |
 
-Uploads must be non-empty and at most **5 MiB**. Empty files return `400`; oversized files return `413`. Downloads also enforce the size limit. Invalid document UUIDs return `422`, missing documents return `404`, and missing storage configuration or Azure SDK errors return `503`.
+Uploads must be non-empty and at most **5 MiB**. Empty files return `400`; oversized files return `413`. An ASGI middleware also rejects oversized request bodies before full buffering (**64 KiB** by default for JSON routes and **5 MiB + 64 KiB** multipart overhead on `/documents`, returning `413`, or `400` on invalid/duplicate `Content-Length` headers). Downloads enforce the 5 MiB limit for documents and a 64 KiB limit for stored IT request JSON blobs. Invalid UUIDs return `422`, missing blobs return `404`, and missing API key/storage configuration, missing containers, or Azure SDK errors return `503`.
 
-The original filename is returned at upload time but is not persisted as application metadata. The document routes currently have no user authentication or per-document access rules; the private storage container protects direct blob access, while the API uses its own Azure credentials. The API key protects the creation and read routes for IT requests.
+All HTTP responses include defensive security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`), plus a strict `Content-Security-Policy` (`default-src 'none'; frame-ancestors 'none'`) on API routes outside `/docs` and `/redoc`.
+
+The original filename is returned at upload time but is not persisted as application metadata. The shared bearer API key protects both the IT request routes and the document routes; however, there is still no per-user identity or per-resource access control. The private storage containers prevent direct anonymous blob access while the API uses its own Azure credentials.
 
 ## Development checks and deployment
 
@@ -109,7 +112,7 @@ uv run --locked ruff check .
 uv run --locked python -m pytest
 ```
 
-Tests cover `/health`, document upload and download, and IT request creation and retrieval. Request tests check the stored record, validation, API key checks, missing requests, and storage failures. Azure credentials and storage clients are replaced with mocks.
+Tests cover `/health`, document upload and download, IT request creation and retrieval, and API security middleware (`tests/test_security.py`). Document and request tests check validation, API key enforcement, `BlobNotFound` vs `ContainerNotFound` handling, size limits, and storage failures. Azure credentials and storage clients are replaced with mocks.
 
 The [GitHub Actions workflow](.github/workflows/ci.yml) runs Python checks, Terraform formatting and validation, and security checks on pull requests targeting `main` and pushes to `main`. Checks can also run manually and on a weekly schedule. Deployment runs only on pushes to `main` after all three check jobs pass, then calls `/health` remotely. Terraform planning and application remain local operations.
 
@@ -137,7 +140,7 @@ The acceptance scenario is to create a request, verify its JSON in Blob Storage,
 | GitHub Actions and ZIP deployment | Check changes before automatically deploying updates to `main`, using OIDC for Azure authentication. | The archive uses an explicit file list; the remote health check does not verify storage access. |
 | Azure Blob Storage | Store uploaded document content separately from application code. | Request associations and persistent document metadata still need to be built. |
 | JSON blobs for IT requests | Reuse existing storage and dependencies, with one blob per request addressed by ID. | Requires a separate private container and runtime access; future querying may justify a database. |
-| Shared bearer API key for IT requests | Protect request creation and retrieval with one shared credential. | Every key holder can read any known request ID. |
+| Shared bearer API key for API routes | Protect IT request and document routes with one shared credential. | Every key holder can read or write any known request or document ID; no per-user isolation yet. |
 | Terraform with remote state | Version the application storage account configuration and keep state in a dedicated Azure backend. | App Service, identities, RBAC assignments, and backend bootstrap are outside the current Terraform configuration. |
 | Subscription-level budget | Track spending across the entire lab. | Alerts do not stop resources or consumption. |
 | Private dashboard | Retrieve monitoring charts without rebuilding their configuration. | Created in the portal and associated with the account; its JSON export is not yet versioned. |
