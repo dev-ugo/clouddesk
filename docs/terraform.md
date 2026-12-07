@@ -8,6 +8,8 @@ The evidence below comes from commands and GitHub checks run by the project owne
 
 **State storage update on 2 November 2026:** the existing state was migrated to an Azure Blob backend. Backend initialization succeeded and the subsequent plan reported no changes. The original adoption steps below are retained as a record of the initial import.
 
+**Phase 1 expansion on 7 December 2026:** the existing resource group (`rg-clouddesk-dev`, metadata location `switzerlandnorth`) and the two private Blob containers (`documents` and `requests`) were imported into the same remote state. The completed `imports.tf` file was removed afterwards, `locals.tf`, `resource_group.tf`, and `outputs.tf` were added, and `terraform plan` confirmed `No changes`.
+
 ## Purpose and scope
 
 Terraform describes the desired configuration of infrastructure. Its provider communicates with the platform APIs to create resources or change existing ones. An import associates an existing resource with a Terraform resource address, allowing gradual adoption on an established project. See [Terraform overview](https://developer.hashicorp.com/terraform/intro) and [resource imports](https://developer.hashicorp.com/terraform/language/import).
@@ -16,13 +18,13 @@ Terraform describes the desired configuration of infrastructure. Its provider co
 |---|---|
 | Azure subscription | Azure for Students; its identifier stays outside the committed configuration |
 | Storage account | `stclouddeskdevugo` |
-| Resource group | `rg-clouddesk-dev`, referenced by name |
+| Resource group | `rg-clouddesk-dev` (`azurerm_resource_group.clouddesk`, metadata in `switzerlandnorth`) |
 | Storage account region | `francecentral` |
-| Terraform resource address | `azurerm_storage_account.clouddesk` |
+| Terraform resource addresses | `azurerm_resource_group.clouddesk`, `azurerm_storage_account.clouddesk`, `azurerm_storage_container.documents`, `azurerm_storage_container.requests` |
 | State storage | Azure Blob backend: `stclouddesktfstateugo` / `tfstate` / `clouddesk-dev.tfstate` |
 | Execution | Local planning and application through WSL Ubuntu; formatting and validation in GitHub Actions |
 
-Only the storage account is imported. The resource group, App Service, App Service plan, managed identity, role assignments, container `documents`, and its blobs have not been imported as separate Terraform resources. Existing blob contents remain in Azure; importing an account does not download or back up those contents.
+The resource group, application storage account, and private `documents` and `requests` containers are managed in Terraform. App Service, the App Service plan, the managed identity, RBAC role assignments, and blob contents remain outside Terraform for now. Importing containers does not download or back up their blobs.
 
 The storage configuration and manual recovery tests are documented in [Azure Blob Storage](storage.md).
 
@@ -33,8 +35,10 @@ Local Terraform commands in this document run from the repository root, using `-
 | File | Responsibility |
 |---|---|
 | `infra/terraform/providers.tf` | Terraform and provider requirements, plus AzureRM provider settings |
-| `infra/terraform/imports.tf` | Storage account ID variable and the import declaration |
-| `infra/terraform/storage.tf` | The storage account's desired configuration |
+| `infra/terraform/locals.tf` | Shared hosting region (`francecentral`) and common resource tags |
+| `infra/terraform/resource_group.tf` | Existing resource group `rg-clouddesk-dev` |
+| `infra/terraform/storage.tf` | Application storage account and private `documents` and `requests` containers |
+| `infra/terraform/outputs.tf` | Non-sensitive outputs (resource group, storage account, endpoint, container names) |
 | `infra/terraform/backend.tf` | Remote state location and Microsoft Entra authentication through Azure CLI |
 | `infra/terraform/.terraform.lock.hcl` | The selected provider version and package verification hashes |
 | Root `.gitignore` | Excludes local provider downloads, state, plan files, and private variable files |

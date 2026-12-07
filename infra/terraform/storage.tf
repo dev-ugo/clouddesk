@@ -12,22 +12,17 @@ resource "azurerm_storage_account" "clouddesk" {
   is_hns_enabled                    = false
   large_file_share_enabled          = false
   local_user_enabled                = true
-  location                          = "francecentral"
+  location                          = local.location
   min_tls_version                   = "TLS1_2"
   name                              = "stclouddeskdevugo"
   nfsv3_enabled                     = false
   public_network_access             = "Enabled"
   queue_encryption_key_type         = "Service"
-  resource_group_name               = "rg-clouddesk-dev"
+  resource_group_name               = azurerm_resource_group.clouddesk.name
   sftp_enabled                      = false
   shared_access_key_enabled         = false
   table_encryption_key_type         = "Service"
-  tags = {
-    environment = "dev"
-    owner       = "dev-ugo"
-    project     = "clouddesk"
-    managed_by  = "terraform"
-  }
+  tags                              = local.common_tags
   blob_properties {
     change_feed_enabled      = false
     last_access_time_enabled = false
@@ -45,4 +40,16 @@ resource "azurerm_storage_account" "clouddesk" {
       days = 7
     }
   }
+}
+
+resource "azurerm_storage_container" "documents" {
+  name                  = "documents"
+  storage_account_id    = azurerm_storage_account.clouddesk.id
+  container_access_type = "private"
+}
+
+resource "azurerm_storage_container" "requests" {
+  name                  = "requests"
+  storage_account_id    = azurerm_storage_account.clouddesk.id
+  container_access_type = "private"
 }
