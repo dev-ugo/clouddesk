@@ -26,7 +26,7 @@ The project owner confirmed that request creation through the deployed App Servi
 | Deployment | GitHub Actions, OIDC authentication, and ZIP upload with Azure CLI |
 | Application storage | `stclouddeskdevugo`, private `documents` container, Microsoft Entra ID credentials |
 | IT request storage | One JSON blob per request in a separate private `requests` container |
-| Infrastructure as code | Terraform for the application storage account |
+| Infrastructure as code | Terraform for the resource group, application storage account, and private `documents` and `requests` containers |
 | Terraform state | `stclouddesktfstateugo`, private `tfstate` container |
 | Automated checks | Ruff, pytest, Terraform formatting and validation, and security scans |
 | Dependency updates | Dependabot for GitHub Actions, Python dependencies, and Terraform providers |
@@ -141,7 +141,7 @@ The acceptance scenario is to create a request, verify its JSON in Blob Storage,
 | Azure Blob Storage | Store uploaded document content separately from application code. | Request associations and persistent document metadata still need to be built. |
 | JSON blobs for IT requests | Reuse existing storage and dependencies, with one blob per request addressed by ID. | Requires a separate private container and runtime access; future querying may justify a database. |
 | Shared bearer API key for API routes | Protect IT request and document routes with one shared credential. | Every key holder can read or write any known request or document ID; no per-user isolation yet. |
-| Terraform with remote state | Version the application storage account configuration and keep state in a dedicated Azure backend. | App Service, identities, RBAC assignments, and backend bootstrap are outside the current Terraform configuration. |
+| Terraform with remote state | Version the resource group, application storage account, and private blob containers, keeping state in a dedicated Azure backend. | App Service, identities, RBAC assignments, and backend bootstrap are outside the current Terraform configuration. |
 | Subscription-level budget | Track spending across the entire lab. | Alerts do not stop resources or consumption. |
 | Private dashboard | Retrieve monitoring charts without rebuilding their configuration. | Created in the portal and associated with the account; its JSON export is not yet versioned. |
 | Warm-up on `/health` | Wait for a 200 response from the API before considering the container ready. | The check covers startup; the current route checks the API's response. |
